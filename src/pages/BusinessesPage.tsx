@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, FormEvent } from 'react'
-import { fetchBusinesses, createBusiness, updateBusiness, importBusinessesExcel, Business } from '../lib/api'
+import { fetchBusinesses, createBusiness, updateBusiness, deleteBusiness, importBusinessesExcel, Business } from '../lib/api'
 import Pagination from '../components/Pagination'
 
 const PAGE_SIZE = 10
@@ -58,6 +58,9 @@ export default function BusinessesPage() {
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     loadBusinesses()
@@ -147,6 +150,25 @@ export default function BusinessesPage() {
       })
     } finally {
       setImporting(false)
+    }
+  }
+
+  async function handleDelete() {
+    if (!selected) return
+    setDeleting(true)
+    try {
+      await deleteBusiness(selected.id)
+      setConfirmDelete(false)
+      closePanel()
+      await loadBusinesses()
+    } catch (err: unknown) {
+      setSaveMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete business',
+      })
+      setConfirmDelete(false)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -337,6 +359,71 @@ export default function BusinessesPage() {
         />
       </div>
 
+      {/* Delete confirmation modal */}
+      {confirmDelete && selected && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+          <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
+            {/* Header */}
+            <div className="flex items-center gap-3 px-6 py-5 border-b">
+              <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0">
+                <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-gray-900">Delete Business</h3>
+                <p className="text-xs text-gray-500 mt-0.5">This action cannot be undone</p>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="px-6 py-5">
+              <p className="text-sm text-gray-600">
+                You are about to permanently delete:
+              </p>
+              <div className="mt-3 rounded-lg bg-gray-50 border border-gray-200 px-4 py-3 space-y-1">
+                <p className="text-sm font-semibold text-gray-900">
+                  {selected.official_business_name ?? selected.trading_name ?? '(Unnamed business)'}
+                </p>
+                <p className="text-xs text-gray-500 font-mono">
+                  Paybill: {selected.paybill ?? '—'}
+                </p>
+              </div>
+              <p className="mt-3 text-sm text-gray-500">
+                All data for this record will be removed from the database and cannot be recovered.
+              </p>
+            </div>
+
+            {/* Footer */}
+            <div className="flex gap-3 px-6 py-4 border-t bg-gray-50">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                disabled={deleting}
+                className="btn-secondary flex-1 justify-center"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="btn-danger flex-1 justify-center"
+              >
+                {deleting && (
+                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                )}
+                {deleting ? 'Deleting...' : 'Delete permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Add / Edit slide-over panel */}
       {panelMode && (
         <div className="fixed inset-0 z-50 flex">
@@ -392,6 +479,23 @@ export default function BusinessesPage() {
                   {saveMsg.text}
                 </div>
               )}
+
+              {/* Delete button row (edit mode only) */}
+              {panelMode === 'edit' && (
+                <div className="mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="flex items-center gap-2 text-sm font-medium text-red-600 hover:text-red-700 transition-colors"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                    Delete this business
+                  </button>
+                </div>
+              )}
+
               <div className="flex gap-3">
                 <button type="button" onClick={closePanel} className="btn-secondary flex-1 justify-center">
                   Cancel

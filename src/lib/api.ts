@@ -103,6 +103,14 @@ export function updateBusiness(
   })
 }
 
+export async function deleteBusiness(id: number): Promise<void> {
+  const res = await fetch(`${BASE_URL}/businesses/${id}`, { method: 'DELETE' })
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}))
+    throw new Error((json as { error?: string }).error ?? `Delete failed with status ${res.status}`)
+  }
+}
+
 export async function importBusinessesExcel(file: File): Promise<ImportResult> {
   const formData = new FormData()
   formData.append('file', file)
