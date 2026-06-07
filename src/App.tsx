@@ -5,6 +5,7 @@ import Layout from './components/Layout'
 import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
 import BusinessesPage from './pages/BusinessesPage'
+import CategoriesPage from './pages/CategoriesPage'
 import FraudReportsPage from './pages/FraudReportsPage'
 import ReviewsPage from './pages/ReviewsPage'
 
@@ -24,6 +25,7 @@ export default function App() {
           >
             <Route path="/" element={<DashboardPage />} />
             <Route path="/businesses" element={<BusinessesPage />} />
+            <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/fraud-reports" element={<FraudReportsPage />} />
             <Route path="/reviews" element={<ReviewsPage />} />
           </Route>

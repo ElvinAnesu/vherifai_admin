@@ -203,7 +203,7 @@ function DauChart({ data, loading }: { data: DailyActiveUser[]; loading: boolean
 // ─── Dashboard Page ───────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState<Stats>({ businesses: 0, fraudReports: 0, reviews: 0, uniqueUsers: 0 })
+  const [stats, setStats] = useState<Stats>({ businesses: 0, paybills: 0, tillnumbers: 0, fraudReports: 0, reviews: 0, uniqueUsers: 0 })
   const [dauData, setDauData] = useState<DailyActiveUser[]>([])
   const [statsLoading, setStatsLoading] = useState(true)
   const [dauLoading, setDauLoading] = useState(true)

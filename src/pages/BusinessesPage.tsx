@@ -1,17 +1,29 @@
 import { useEffect, useState, useRef, FormEvent } from 'react'
-import { fetchBusinesses, createBusiness, updateBusiness, deleteBusiness, importBusinessesExcel, Business } from '../lib/api'
+import {
+  fetchBusinesses,
+  createBusiness,
+  updateBusiness,
+  deleteBusiness,
+  importBusinessesExcel,
+  createPaybill,
+  updatePaybill,
+  deletePaybill,
+  createTillNumber,
+  updateTillNumber,
+  deleteTillNumber,
+  fetchCategories,
+  Business,
+  BusinessCategory,
+  Paybill,
+  TillNumber,
+} from '../lib/api'
 import Pagination from '../components/Pagination'
 
 const PAGE_SIZE = 10
 
-const FIELDS: { key: keyof Business; label: string; required?: boolean }[] = [
-  { key: 'official_business_name', label: 'Official Business Name' },
+const BUSINESS_FIELDS: { key: keyof Business; label: string; required?: boolean }[] = [
+  { key: 'official_business_name', label: 'Official Business Name', required: true },
   { key: 'trading_name', label: 'Trading Name' },
-  { key: 'paybill', label: 'Paybill Number', required: true },
-  { key: 'account_number', label: 'Account Number' },
-  { key: 'send_money', label: 'Send Money Number' },
-  { key: 'payment_type', label: 'Payment Type' },
-  { key: 'business_category', label: 'Business Category' },
   { key: 'goods_services', label: 'Goods / Services' },
   { key: 'contact_number', label: 'Contact Number' },
   { key: 'location', label: 'Location' },
@@ -24,26 +36,74 @@ const FIELDS: { key: keyof Business; label: string; required?: boolean }[] = [
   { key: 'notes', label: 'Notes' },
 ]
 
+const PAYBILL_FIELDS: { key: 'paybill' | 'account_number' | 'payment_type' | 'send_money'; label: string; required?: boolean }[] = [
+  { key: 'paybill', label: 'Paybill Number', required: true },
+  { key: 'account_number', label: 'Account Number' },
+  { key: 'payment_type', label: 'Payment Type' },
+  { key: 'send_money', label: 'Send Money Number' },
+]
+
+const TILL_FIELDS: { key: 'till_number' | 'fraud_complaints'; label: string; required?: boolean }[] = [
+  { key: 'till_number', label: 'Till Number', required: true },
+  { key: 'fraud_complaints', label: 'Fraud Complaints' },
+]
+
 type FormState = Record<string, string>
 type PanelMode = 'edit' | 'add' | null
 
 function blankForm(): FormState {
   const obj: FormState = {}
-  FIELDS.forEach((f) => { obj[f.key as string] = '' })
+  BUSINESS_FIELDS.forEach((f) => { obj[f.key as string] = '' })
   return obj
 }
 
-function buildPayload(form: FormState): Record<string, string | null> {
-  const payload: Record<string, string | null> = {}
-  FIELDS.forEach((f) => {
+function blankPaybillForm(): FormState {
+  const obj: FormState = {}
+  PAYBILL_FIELDS.forEach((f) => { obj[f.key] = '' })
+  return obj
+}
+
+function blankTillForm(): FormState {
+  const obj: FormState = {}
+  TILL_FIELDS.forEach((f) => { obj[f.key] = f.key === 'fraud_complaints' ? '0' : '' })
+  return obj
+}
+
+function buildBusinessPayload(form: FormState): Record<string, string | number | null> {
+  const payload: Record<string, string | number | null> = {}
+  BUSINESS_FIELDS.forEach((f) => {
     const val = form[f.key as string] ?? ''
     payload[f.key as string] = val.trim() === '' ? null : val.trim()
+  })
+  const categoryId = form.category_id ? Number(form.category_id) : null
+  payload.category_id = Number.isFinite(categoryId) ? categoryId : null
+  return payload
+}
+
+function categoryLabel(biz: Business): string {
+  return biz.vf_business_categories?.name ?? '—'
+}
+
+function buildPaybillPayload(form: FormState): Record<string, string | null> {
+  const payload: Record<string, string | null> = {}
+  PAYBILL_FIELDS.forEach((f) => {
+    const val = form[f.key] ?? ''
+    payload[f.key] = val.trim() === '' ? null : val.trim()
   })
   return payload
 }
 
+function buildTillPayload(form: FormState): Record<string, string | number | null> {
+  const complaints = Number(form.fraud_complaints ?? '0')
+  return {
+    till_number: (form.till_number ?? '').trim() || null,
+    fraud_complaints: Number.isFinite(complaints) ? complaints : 0,
+  }
+}
+
 export default function BusinessesPage() {
   const [businesses, setBusinesses] = useState<Business[]>([])
+  const [categories, setCategories] = useState<BusinessCategory[]>([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -55,6 +115,18 @@ export default function BusinessesPage() {
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
+  const [paybills, setPaybills] = useState<Paybill[]>([])
+  const [paybillForm, setPaybillForm] = useState<FormState>(blankPaybillForm())
+  const [editingPaybill, setEditingPaybill] = useState<Paybill | null>(null)
+  const [paybillSaving, setPaybillSaving] = useState(false)
+  const [paybillMsg, setPaybillMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  const [tillNumbers, setTillNumbers] = useState<TillNumber[]>([])
+  const [tillForm, setTillForm] = useState<FormState>(blankTillForm())
+  const [editingTill, setEditingTill] = useState<TillNumber | null>(null)
+  const [tillSaving, setTillSaving] = useState(false)
+  const [tillMsg, setTillMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -64,6 +136,7 @@ export default function BusinessesPage() {
 
   useEffect(() => {
     loadBusinesses()
+    fetchCategories().then(setCategories).catch(() => {})
   }, [])
 
   useEffect(() => { setPage(1) }, [search])
@@ -81,20 +154,41 @@ export default function BusinessesPage() {
     }
   }
 
+  function resetPaymentForms() {
+    setPaybills([])
+    setPaybillForm(blankPaybillForm())
+    setEditingPaybill(null)
+    setPaybillMsg(null)
+    setTillNumbers([])
+    setTillForm(blankTillForm())
+    setEditingTill(null)
+    setTillMsg(null)
+  }
+
   function openAdd() {
     setPanelMode('add')
     setSelected(null)
     setForm(blankForm())
     setSaveMsg(null)
+    resetPaymentForms()
   }
 
   function openEdit(biz: Business) {
     setPanelMode('edit')
     setSelected(biz)
     const copy: FormState = {}
-    FIELDS.forEach((f) => { copy[f.key as string] = (biz[f.key as keyof Business] as string) ?? '' })
+    BUSINESS_FIELDS.forEach((f) => { copy[f.key as string] = (biz[f.key as keyof Business] as string) ?? '' })
+    copy.category_id = biz.category_id ? String(biz.category_id) : ''
     setForm(copy)
     setSaveMsg(null)
+    setPaybills(biz.vf_paybills ?? [])
+    setPaybillForm(blankPaybillForm())
+    setEditingPaybill(null)
+    setPaybillMsg(null)
+    setTillNumbers(biz.vf_tillnumbers ?? [])
+    setTillForm(blankTillForm())
+    setEditingTill(null)
+    setTillMsg(null)
   }
 
   function closePanel() {
@@ -102,6 +196,7 @@ export default function BusinessesPage() {
     setSelected(null)
     setForm(blankForm())
     setSaveMsg(null)
+    resetPaymentForms()
   }
 
   async function handleSave(e: FormEvent) {
@@ -111,10 +206,17 @@ export default function BusinessesPage() {
 
     try {
       if (panelMode === 'add') {
-        await createBusiness(buildPayload(form))
-        setSaveMsg({ type: 'success', text: 'Business created successfully.' })
+        const created = await createBusiness(buildBusinessPayload(form))
+        setSaveMsg({ type: 'success', text: 'Business created. You can now add paybills below.' })
+        setPanelMode('edit')
+        setSelected(created)
+        setPaybills(created.vf_paybills ?? [])
+        setTillNumbers(created.vf_tillnumbers ?? [])
       } else if (panelMode === 'edit' && selected) {
-        await updateBusiness(selected.id, buildPayload(form))
+        const updated = await updateBusiness(selected.id, buildBusinessPayload(form))
+        setSelected(updated)
+        setPaybills(updated.vf_paybills ?? paybills)
+        setTillNumbers(updated.vf_tillnumbers ?? tillNumbers)
         setSaveMsg({ type: 'success', text: 'Business updated successfully.' })
       }
       await loadBusinesses()
@@ -125,6 +227,116 @@ export default function BusinessesPage() {
       })
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function handlePaybillSave(e: FormEvent) {
+    e.preventDefault()
+    if (!selected) return
+
+    setPaybillSaving(true)
+    setPaybillMsg(null)
+
+    try {
+      if (editingPaybill) {
+        const updated = await updatePaybill(editingPaybill.id, buildPaybillPayload(paybillForm))
+        setPaybills((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+        setPaybillMsg({ type: 'success', text: 'Paybill updated.' })
+      } else {
+        const created = await createPaybill(selected.id, buildPaybillPayload(paybillForm))
+        setPaybills((prev) => [created, ...prev])
+        setPaybillMsg({ type: 'success', text: 'Paybill added.' })
+      }
+      setPaybillForm(blankPaybillForm())
+      setEditingPaybill(null)
+      await loadBusinesses()
+    } catch (err: unknown) {
+      setPaybillMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Paybill operation failed',
+      })
+    } finally {
+      setPaybillSaving(false)
+    }
+  }
+
+  async function handlePaybillDelete(paybill: Paybill) {
+    if (!window.confirm(`Delete paybill ${paybill.paybill}?`)) return
+
+    setPaybillSaving(true)
+    setPaybillMsg(null)
+
+    try {
+      await deletePaybill(paybill.id)
+      setPaybills((prev) => prev.filter((p) => p.id !== paybill.id))
+      if (editingPaybill?.id === paybill.id) {
+        setEditingPaybill(null)
+        setPaybillForm(blankPaybillForm())
+      }
+      setPaybillMsg({ type: 'success', text: 'Paybill deleted.' })
+      await loadBusinesses()
+    } catch (err: unknown) {
+      setPaybillMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete paybill',
+      })
+    } finally {
+      setPaybillSaving(false)
+    }
+  }
+
+  async function handleTillSave(e: FormEvent) {
+    e.preventDefault()
+    if (!selected) return
+
+    setTillSaving(true)
+    setTillMsg(null)
+
+    try {
+      if (editingTill) {
+        const updated = await updateTillNumber(editingTill.id, buildTillPayload(tillForm))
+        setTillNumbers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
+        setTillMsg({ type: 'success', text: 'Till number updated.' })
+      } else {
+        const created = await createTillNumber(selected.id, buildTillPayload(tillForm))
+        setTillNumbers((prev) => [created, ...prev])
+        setTillMsg({ type: 'success', text: 'Till number added.' })
+      }
+      setTillForm(blankTillForm())
+      setEditingTill(null)
+      await loadBusinesses()
+    } catch (err: unknown) {
+      setTillMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Till number operation failed',
+      })
+    } finally {
+      setTillSaving(false)
+    }
+  }
+
+  async function handleTillDelete(till: TillNumber) {
+    if (!window.confirm(`Delete till number ${till.till_number}?`)) return
+
+    setTillSaving(true)
+    setTillMsg(null)
+
+    try {
+      await deleteTillNumber(till.id)
+      setTillNumbers((prev) => prev.filter((t) => t.id !== till.id))
+      if (editingTill?.id === till.id) {
+        setEditingTill(null)
+        setTillForm(blankTillForm())
+      }
+      setTillMsg({ type: 'success', text: 'Till number deleted.' })
+      await loadBusinesses()
+    } catch (err: unknown) {
+      setTillMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete till number',
+      })
+    } finally {
+      setTillSaving(false)
     }
   }
 
@@ -174,10 +386,13 @@ export default function BusinessesPage() {
 
   const filtered = businesses.filter((b) => {
     const q = search.toLowerCase()
+    const paybillMatch = (b.vf_paybills ?? []).some((p) => (p.paybill ?? '').toLowerCase().includes(q))
+    const categoryMatch = (b.vf_business_categories?.name ?? '').toLowerCase().includes(q)
     return (
       (b.official_business_name ?? '').toLowerCase().includes(q) ||
-      (b.paybill ?? '').toLowerCase().includes(q) ||
-      (b.trading_name ?? '').toLowerCase().includes(q)
+      (b.trading_name ?? '').toLowerCase().includes(q) ||
+      paybillMatch ||
+      categoryMatch
     )
   })
 
@@ -186,17 +401,15 @@ export default function BusinessesPage() {
 
   return (
     <div className="p-8">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Registered Businesses</h1>
           <p className="text-gray-500 text-sm mt-1">
-            {businesses.length} record{businesses.length !== 1 ? 's' : ''} &mdash; click any row to edit
+            {businesses.length} record{businesses.length !== 1 ? 's' : ''} &mdash; click any row to view details and paybills
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Import Excel */}
           <input
             ref={fileInputRef}
             type="file"
@@ -209,89 +422,41 @@ export default function BusinessesPage() {
             onClick={() => fileInputRef.current?.click()}
             disabled={importing}
           >
-            {importing ? (
-              <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-            ) : (
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-              </svg>
-            )}
             {importing ? 'Importing...' : 'Import Excel'}
           </button>
-
-          {/* Add Business */}
           <button className="btn-primary" onClick={openAdd}>
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-            </svg>
             Add Business
           </button>
         </div>
       </div>
 
-      {/* Import feedback */}
       {importMsg && (
-        <div className={`mb-4 flex items-start gap-2 rounded-lg px-4 py-3 text-sm ${importMsg.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700' : 'bg-red-50 border border-red-200 text-red-700'}`}>
-          <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
-            {importMsg.type === 'success' ? (
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-            ) : (
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-            )}
-          </svg>
-          <div>
-            <span className="font-medium">{importMsg.type === 'success' ? 'Import successful' : 'Import failed'}:</span>{' '}
-            {importMsg.text}
-          </div>
-          <button className="ml-auto text-current opacity-60 hover:opacity-100" onClick={() => setImportMsg(null)}>
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+        <div className={`mb-4 rounded-lg px-4 py-3 text-sm ${importMsg.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700' : 'bg-red-50 border border-red-200 text-red-700'}`}>
+          {importMsg.text}
         </div>
       )}
 
-      {/* Fetch error */}
       {fetchError && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
-          <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-          </svg>
+        <div className="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
           {fetchError}
         </div>
       )}
 
-      {/* Excel format hint */}
       <div className="mb-4 rounded-lg bg-blue-50 border border-blue-100 px-4 py-3 text-xs text-blue-700">
-        <span className="font-semibold">Excel import:</span> The first row must be a header row. Supported columns:&nbsp;
-        <span className="font-mono">paybill</span> (required),&nbsp;
-        <span className="font-mono">official_business_name</span>,&nbsp;
-        <span className="font-mono">trading_name</span>,&nbsp;
-        <span className="font-mono">payment_type</span>,&nbsp;
-        <span className="font-mono">business_category</span>,&nbsp;
-        <span className="font-mono">contact_number</span>,&nbsp;
-        <span className="font-mono">location</span>, and more. Existing paybills will be updated.
+        <span className="font-semibold">Excel import:</span> Each row needs a&nbsp;
+        <span className="font-mono">paybill</span> column plus business detail columns.&nbsp;
+        Existing paybills update their linked business. New paybills create a business if needed.
       </div>
 
-      {/* Search */}
       <div className="mb-4">
-        <div className="relative max-w-sm">
-          <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-          <input
-            className="input pl-9"
-            placeholder="Search by name or paybill..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
+        <input
+          className="input max-w-sm"
+          placeholder="Search by name or paybill..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
 
-      {/* Table */}
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -299,23 +464,17 @@ export default function BusinessesPage() {
               <tr>
                 <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Business Name</th>
                 <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Trading Name</th>
-                <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Paybill</th>
-                <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Payment Type</th>
+                <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Paybills</th>
+                <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Till Numbers</th>
                 <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Verification</th>
                 <th className="px-5 py-3.5 text-left font-semibold text-gray-600">Category</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 bg-white">
               {loading ? (
-                Array.from({ length: PAGE_SIZE }).map((_, i) => (
-                  <tr key={i}>
-                    {Array.from({ length: 6 }).map((__, j) => (
-                      <td key={j} className="px-5 py-4">
-                        <div className="h-4 bg-gray-200 rounded animate-pulse" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
+                <tr>
+                  <td colSpan={6} className="px-5 py-12 text-center text-gray-400">Loading...</td>
+                </tr>
               ) : paginated.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-12 text-center text-gray-400">
@@ -331,10 +490,8 @@ export default function BusinessesPage() {
                   >
                     <td className="px-5 py-4 font-medium text-gray-900">{biz.official_business_name ?? '—'}</td>
                     <td className="px-5 py-4 text-gray-600">{biz.trading_name ?? '—'}</td>
-                    <td className="px-5 py-4">
-                      <span className="font-mono text-brand-700 font-semibold">{biz.paybill ?? '—'}</span>
-                    </td>
-                    <td className="px-5 py-4 text-gray-600">{biz.payment_type ?? '—'}</td>
+                    <td className="px-5 py-4 text-gray-600">{(biz.vf_paybills ?? []).length}</td>
+                    <td className="px-5 py-4 text-gray-600">{(biz.vf_tillnumbers ?? []).length}</td>
                     <td className="px-5 py-4">
                       {biz.verification ? (
                         <span className="badge-green">{biz.verification}</span>
@@ -342,7 +499,7 @@ export default function BusinessesPage() {
                         <span className="badge-yellow">Pending</span>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-gray-600">{biz.business_category ?? '—'}</td>
+                    <td className="px-5 py-4 text-gray-600">{categoryLabel(biz)}</td>
                   </tr>
                 ))
               )}
@@ -359,64 +516,17 @@ export default function BusinessesPage() {
         />
       </div>
 
-      {/* Delete confirmation modal */}
       {confirmDelete && selected && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center px-4">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-          <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
-            {/* Header */}
-            <div className="flex items-center gap-3 px-6 py-5 border-b">
-              <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0">
-                <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                </svg>
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-gray-900">Delete Business</h3>
-                <p className="text-xs text-gray-500 mt-0.5">This action cannot be undone</p>
-              </div>
-            </div>
-
-            {/* Body */}
-            <div className="px-6 py-5">
-              <p className="text-sm text-gray-600">
-                You are about to permanently delete:
-              </p>
-              <div className="mt-3 rounded-lg bg-gray-50 border border-gray-200 px-4 py-3 space-y-1">
-                <p className="text-sm font-semibold text-gray-900">
-                  {selected.official_business_name ?? selected.trading_name ?? '(Unnamed business)'}
-                </p>
-                <p className="text-xs text-gray-500 font-mono">
-                  Paybill: {selected.paybill ?? '—'}
-                </p>
-              </div>
-              <p className="mt-3 text-sm text-gray-500">
-                All data for this record will be removed from the database and cannot be recovered.
-              </p>
-            </div>
-
-            {/* Footer */}
-            <div className="flex gap-3 px-6 py-4 border-t bg-gray-50">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                disabled={deleting}
-                className="btn-secondary flex-1 justify-center"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={deleting}
-                className="btn-danger flex-1 justify-center"
-              >
-                {deleting && (
-                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                )}
+          <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl p-6">
+            <h3 className="text-base font-bold text-gray-900 mb-2">Delete Business</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              Delete <strong>{selected.official_business_name ?? selected.trading_name}</strong> and all linked paybills and till numbers?
+            </p>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setConfirmDelete(false)} className="btn-secondary flex-1 justify-center">Cancel</button>
+              <button type="button" onClick={handleDelete} disabled={deleting} className="btn-danger flex-1 justify-center">
                 {deleting ? 'Deleting...' : 'Delete permanently'}
               </button>
             </div>
@@ -424,90 +534,258 @@ export default function BusinessesPage() {
         </div>
       )}
 
-      {/* Add / Edit slide-over panel */}
       {panelMode && (
         <div className="fixed inset-0 z-50 flex">
           <div className="flex-1 bg-black/40 backdrop-blur-sm" onClick={closePanel} />
           <div className="w-full max-w-xl bg-white shadow-2xl flex flex-col overflow-hidden">
-            {/* Panel header */}
             <div className="flex items-center justify-between px-6 py-4 border-b bg-gray-50">
               <div>
                 <h2 className="text-base font-bold text-gray-900">
-                  {panelMode === 'add' ? 'Add New Business' : 'Edit Business'}
+                  {panelMode === 'add' ? 'Add New Business' : 'Business Details'}
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  {panelMode === 'add' ? 'Fill in the fields below to create a new record' : `ID #${selected?.id}`}
+                  {panelMode === 'add' ? 'Create the business first, then add paybills' : `ID #${selected?.id}`}
                 </p>
               </div>
-              <button onClick={closePanel} className="text-gray-400 hover:text-gray-600 transition">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
+              <button onClick={closePanel} className="text-gray-400 hover:text-gray-600 transition">✕</button>
             </div>
 
-            {/* Form body */}
-            <form id="biz-form" onSubmit={handleSave} className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-              {FIELDS.map((f) => (
-                <div key={f.key as string}>
-                  <label className="label">
-                    {f.label}
-                    {f.required && <span className="text-red-500 ml-1">*</span>}
-                  </label>
-                  <input
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+              <form id="biz-form" onSubmit={handleSave} className="space-y-4">
+                <h3 className="text-sm font-semibold text-gray-900">Business Information</h3>
+                {BUSINESS_FIELDS.map((f) => (
+                  <div key={f.key as string}>
+                    <label className="label">
+                      {f.label}
+                      {f.required && <span className="text-red-500 ml-1">*</span>}
+                    </label>
+                    <input
+                      className="input"
+                      value={form[f.key as string] ?? ''}
+                      onChange={(e) => setForm((prev) => ({ ...prev, [f.key as string]: e.target.value }))}
+                      required={f.required}
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="label">Business Category</label>
+                  <select
                     className="input"
-                    value={form[f.key as string] ?? ''}
-                    onChange={(e) => setForm((prev) => ({ ...prev, [f.key as string]: e.target.value }))}
-                    required={f.required}
-                    placeholder={`Enter ${f.label.toLowerCase()}`}
-                  />
+                    value={form.category_id ?? ''}
+                    onChange={(e) => setForm((prev) => ({ ...prev, category_id: e.target.value }))}
+                  >
+                    <option value="">Other (default)</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={String(category.id)}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              ))}
-            </form>
+              </form>
 
-            {/* Panel footer */}
+              {panelMode === 'edit' && selected && (
+                <>
+                  <div className="border-t pt-6 space-y-4">
+                    <h3 className="text-sm font-semibold text-gray-900">Paybills</h3>
+
+                    {paybillMsg && (
+                      <div className={`rounded-lg px-3 py-2 text-sm ${paybillMsg.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
+                        {paybillMsg.text}
+                      </div>
+                    )}
+
+                    {paybills.length === 0 ? (
+                      <p className="text-sm text-gray-500">No paybills linked to this business yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {paybills.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
+                            <div>
+                              <p className="font-mono font-semibold text-brand-700">{p.paybill}</p>
+                              <p className="text-xs text-gray-500">
+                                {[p.payment_type, p.account_number, p.send_money].filter(Boolean).join(' · ') || 'No extra details'}
+                              </p>
+                            </div>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                className="text-xs text-brand-600 hover:underline"
+                                onClick={() => {
+                                  setEditingPaybill(p)
+                                  setPaybillForm({
+                                    paybill: p.paybill,
+                                    account_number: p.account_number ?? '',
+                                    payment_type: p.payment_type ?? '',
+                                    send_money: p.send_money ?? '',
+                                  })
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="text-xs text-red-600 hover:underline"
+                                onClick={() => handlePaybillDelete(p)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <form onSubmit={handlePaybillSave} className="space-y-3 rounded-lg bg-gray-50 border p-4">
+                      <p className="text-xs font-semibold text-gray-700">
+                        {editingPaybill ? `Edit paybill ${editingPaybill.paybill}` : 'Add new paybill'}
+                      </p>
+                      {PAYBILL_FIELDS.map((f) => (
+                        <div key={f.key}>
+                          <label className="label">
+                            {f.label}
+                            {f.required && <span className="text-red-500 ml-1">*</span>}
+                          </label>
+                          <input
+                            className="input"
+                            value={paybillForm[f.key] ?? ''}
+                            onChange={(e) => setPaybillForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                            required={f.required}
+                          />
+                        </div>
+                      ))}
+                      <div className="flex gap-2">
+                        {editingPaybill && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => {
+                              setEditingPaybill(null)
+                              setPaybillForm(blankPaybillForm())
+                            }}
+                          >
+                            Cancel edit
+                          </button>
+                        )}
+                        <button type="submit" disabled={paybillSaving} className="btn-primary">
+                          {paybillSaving ? 'Saving...' : editingPaybill ? 'Update Paybill' : 'Add Paybill'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="border-t pt-6 space-y-4">
+                    <h3 className="text-sm font-semibold text-gray-900">Till Numbers</h3>
+
+                    {tillMsg && (
+                      <div className={`rounded-lg px-3 py-2 text-sm ${tillMsg.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
+                        {tillMsg.text}
+                      </div>
+                    )}
+
+                    {tillNumbers.length === 0 ? (
+                      <p className="text-sm text-gray-500">No till numbers linked to this business yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {tillNumbers.map((t) => (
+                          <div key={t.id} className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
+                            <div>
+                              <p className="font-mono font-semibold text-brand-700">{t.till_number}</p>
+                              <p className="text-xs text-gray-500">{t.fraud_complaints} fraud complaint{t.fraud_complaints !== 1 ? 's' : ''}</p>
+                            </div>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                className="text-xs text-brand-600 hover:underline"
+                                onClick={() => {
+                                  setEditingTill(t)
+                                  setTillForm({
+                                    till_number: t.till_number,
+                                    fraud_complaints: String(t.fraud_complaints),
+                                  })
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="text-xs text-red-600 hover:underline"
+                                onClick={() => handleTillDelete(t)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleTillSave} className="space-y-3 rounded-lg bg-gray-50 border p-4">
+                      <p className="text-xs font-semibold text-gray-700">
+                        {editingTill ? `Edit till ${editingTill.till_number}` : 'Add new till number'}
+                      </p>
+                      {TILL_FIELDS.map((f) => (
+                        <div key={f.key}>
+                          <label className="label">
+                            {f.label}
+                            {f.required && <span className="text-red-500 ml-1">*</span>}
+                          </label>
+                          <input
+                            className="input"
+                            type={f.key === 'fraud_complaints' ? 'number' : 'text'}
+                            min={f.key === 'fraud_complaints' ? 0 : undefined}
+                            value={tillForm[f.key] ?? ''}
+                            onChange={(e) => setTillForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                            required={f.required}
+                          />
+                        </div>
+                      ))}
+                      <div className="flex gap-2">
+                        {editingTill && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => {
+                              setEditingTill(null)
+                              setTillForm(blankTillForm())
+                            }}
+                          >
+                            Cancel edit
+                          </button>
+                        )}
+                        <button type="submit" disabled={tillSaving} className="btn-primary">
+                          {tillSaving ? 'Saving...' : editingTill ? 'Update Till' : 'Add Till Number'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </>
+              )}
+            </div>
+
             <div className="px-6 py-4 border-t bg-gray-50">
               {saveMsg && (
-                <div className={`mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${saveMsg.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700' : 'bg-red-50 border border-red-200 text-red-700'}`}>
-                  <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                    {saveMsg.type === 'success' ? (
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    ) : (
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                    )}
-                  </svg>
+                <div className={`mb-3 rounded-lg px-3 py-2 text-sm ${saveMsg.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
                   {saveMsg.text}
                 </div>
               )}
 
-              {/* Delete button row (edit mode only) */}
               {panelMode === 'edit' && (
                 <div className="mb-3">
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
-                    className="flex items-center gap-2 text-sm font-medium text-red-600 hover:text-red-700 transition-colors"
+                    className="text-sm font-medium text-red-600 hover:text-red-700"
                   >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                    </svg>
                     Delete this business
                   </button>
                 </div>
               )}
 
               <div className="flex gap-3">
-                <button type="button" onClick={closePanel} className="btn-secondary flex-1 justify-center">
-                  Cancel
-                </button>
+                <button type="button" onClick={closePanel} className="btn-secondary flex-1 justify-center">Cancel</button>
                 <button type="submit" form="biz-form" disabled={saving} className="btn-primary flex-1 justify-center">
-                  {saving && (
-                    <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                  )}
-                  {saving ? 'Saving...' : panelMode === 'add' ? 'Create Business' : 'Save Changes'}
+                  {saving ? 'Saving...' : panelMode === 'add' ? 'Create Business' : 'Save Business'}
                 </button>
               </div>
             </div>
